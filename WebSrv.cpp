@@ -35,44 +35,73 @@ String ESPWebDAV::getMimeType(String path) {
 
 
 // ------------------------
+// Percent-decoding of a path ('+' stays '+': it means a space only in HTML forms)
 String ESPWebDAV::urlDecode(const String& text)	{
 // ------------------------
 	String decoded = "";
-	char temp[] = "0x00";
 	unsigned int len = text.length();
 	unsigned int i = 0;
 	while (i < len)	{
-		char decodedChar;
-		char encodedChar = text.charAt(i++);
-		if ((encodedChar == '%') && (i + 1 < len))	{
-			temp[2] = text.charAt(i++);
-			temp[3] = text.charAt(i++);
-			decodedChar = strtol(temp, NULL, 16);
+		char c = text.charAt(i++);
+		if (c == '%' && i + 1 < len && isxdigit(text.charAt(i)) && isxdigit(text.charAt(i + 1)))	{
+			char hex[3] = { text.charAt(i), text.charAt(i + 1), 0 };
+			c = (char) strtol(hex, NULL, 16);
+			i += 2;
 		}
-		else {
-			if (encodedChar == '+')
-				decodedChar = ' ';
-			else
-				decodedChar = encodedChar;  // normal ascii char
-		}
-		decoded += decodedChar;
+		decoded += c;
 	}
 	return decoded;
 }
 
+// ------------------------
+// Percent-encoding of a path for hrefs: everything except letters, digits, - _ . ~ /
+String ESPWebDAV::urlEncodePath(const String& text)	{
+// ------------------------
+	static const char hex[] = "0123456789ABCDEF";
+	String out;
+	out.reserve(text.length() + 8);
+	for (unsigned int i = 0; i < text.length(); i++) {
+		uint8_t c = text.charAt(i);
+		if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/')
+			out += (char) c;
+		else {
+			out += '%';
+			out += hex[c >> 4];
+			out += hex[c & 15];
+		}
+	}
+	return out;
+}
 
+// ------------------------
+String ESPWebDAV::htmlEscape(const String& text)	{
+// ------------------------
+	String out;
+	out.reserve(text.length() + 8);
+	for (unsigned int i = 0; i < text.length(); i++) {
+		char c = text.charAt(i);
+		if (c == '&') out += F("&amp;");
+		else if (c == '<') out += F("&lt;");
+		else if (c == '>') out += F("&gt;");
+		else if (c == '"') out += F("&quot;");
+		else out += c;
+	}
+	return out;
+}
 
 
 
 // ------------------------
+// "http(s)://host/path" → "/path"; a path is returned unchanged
 String ESPWebDAV::urlToUri(String url)	{
 // ------------------------
-	if(url.startsWith("http://"))	{
-		int uriStart = url.indexOf('/', 7);
+	int scheme = url.indexOf("://");
+	if(scheme > 0 && scheme < 8)	{
+		int uriStart = url.indexOf('/', scheme + 3);
+		if(uriStart < 0) return "/";
 		return url.substring(uriStart);
 	}
-	else
-		return url;
+	return url;
 }
 
 
@@ -80,16 +109,17 @@ String ESPWebDAV::urlToUri(String url)	{
 // ------------------------
 bool ESPWebDAV::isClientWaiting() {
 // ------------------------
-	return server->hasClient();
+	return server && server->hasClient();
 }
 
 
 
 
 // ------------------------
-void ESPWebDAV::handleClient(String blank) {
+void ESPWebDAV::handleClient(const String& reason, bool busReady) {
 // ------------------------
-	processClient(&ESPWebDAV::handleRequest, blank);
+	_busReady = busReady;
+	processClient(&ESPWebDAV::handleRequest, reason);
 }
 
 
@@ -110,9 +140,16 @@ void ESPWebDAV::processClient(THandlerFunction handler, String message) {
 	if(!client)
 		return;
 
-	// Wait until the client sends some data
-	while(!client.available())
+	// Wait until the client sends some data, but not forever: a client that connects
+	// and stays silent (port scanner, phone going to sleep) used to freeze the server
+	unsigned long t0 = millis();
+	while(!client.available())	{
+		if(!client.connected() || millis() - t0 > HTTP_FIRST_BYTE_WAIT) {
+			client.stop();
+			return;
+		}
 		delay(1);
+	}
 	
 	// reset all variables
 	_chunked = false;
@@ -120,15 +157,22 @@ void ESPWebDAV::processClient(THandlerFunction handler, String message) {
 	_contentLength = CONTENT_LENGTH_NOT_SET;
 	method = String();
 	uri = String();
+	path = String();
 	contentLengthHeader = String();
 	depthHeader = String();
 	hostHeader = String();
 	destinationHeader = String();
+	overwriteHeader = String();
+	expectHeader = String();
 
 	// extract uri, headers etc
-	if(parseRequest())
+	if(parseRequest())	{
+		// the client waits for this before sending a body (curl, some WebDAV clients)
+		if(expectHeader.equalsIgnoreCase("100-continue"))
+			client.print(F("HTTP/1.1 100 Continue\r\n\r\n"));
 		// invoke the handler
 		(this->*handler)(message);
+	}
 		
 	// finalize the response
 	if(_chunked)
@@ -138,20 +182,40 @@ void ESPWebDAV::processClient(THandlerFunction handler, String message) {
 	client.flush();
 	// close the connection
 	client.stop();
+	_lastUse = millis();
 }
 
 
+
+// ------------------------
+// One line of the request, without CR/LF; at most HTTP_MAX_LINE characters are kept
+String ESPWebDAV::readLine() {
+// ------------------------
+	String line;
+	unsigned long last = millis();
+	while(millis() - last < 2000)	{
+		int c = client.read();
+		if(c < 0) {
+			if(!client.connected() && !client.available()) break;
+			delay(1);
+			continue;
+		}
+		last = millis();
+		if(c == '\n') break;
+		if(c == '\r') continue;
+		if(line.length() < HTTP_MAX_LINE) line += (char) c;
+	}
+	return line;
+}
 
 
 
 // ------------------------
 bool ESPWebDAV::parseRequest() {
 // ------------------------
-	// Read the first line of HTTP request
-	String req = client.readStringUntil('\r');
-	client.readStringUntil('\n');
-	
 	// First line of HTTP request looks like "GET /path HTTP/1.1"
+	String req = readLine();
+	
 	// Retrieve the "/path" part by finding the spaces
 	int addr_start = req.indexOf(' ');
 	int addr_end = req.indexOf(' ', addr_start + 1);
@@ -160,27 +224,30 @@ bool ESPWebDAV::parseRequest() {
 	}
 
 	method = req.substring(0, addr_start);
-	uri = urlDecode(req.substring(addr_start + 1, addr_end));
-	// DBG_PRINT("method: "); DBG_PRINT(method); DBG_PRINT(" url: "); DBG_PRINTLN(uri);
+	String target = urlToUri(req.substring(addr_start + 1, addr_end));
+	int query = target.indexOf('?');
+	if(query >= 0) target.remove(query);
+	uri = urlDecode(target);
+	if(!uri.startsWith("/"))
+		return false;
+	path = uri;
+	if(path.length() > 1 && path.endsWith("/"))
+		path.remove(path.length() - 1);
 	
 	// parse and finish all headers
-	String headerName;
-	String headerValue;
-	
-	while(1) {
-		req = client.readStringUntil('\r');
-		client.readStringUntil('\n');
+	for(int n = 0; n < 64; n++) {
+		req = readLine();
 		if(req == "") 
 			// no more headers
 			break;
 			
 		int headerDiv = req.indexOf(':');
 		if (headerDiv == -1)
-			break;
+			continue;
 		
-		headerName = req.substring(0, headerDiv);
-		headerValue = req.substring(headerDiv + 2);
-		// DBG_PRINT("\t"); DBG_PRINT(headerName); DBG_PRINT(": "); DBG_PRINTLN(headerValue);
+		String headerName = req.substring(0, headerDiv);
+		String headerValue = req.substring(headerDiv + 1);
+		headerValue.trim();
 		
 		if(headerName.equalsIgnoreCase("Host"))
 			hostHeader = headerValue;
@@ -190,6 +257,10 @@ bool ESPWebDAV::parseRequest() {
 			contentLengthHeader = headerValue;
 		else if(headerName.equalsIgnoreCase("Destination"))
 			destinationHeader = headerValue;
+		else if(headerName.equalsIgnoreCase("Overwrite"))
+			overwriteHeader = headerValue;
+		else if(headerName.equalsIgnoreCase("Expect"))
+			expectHeader = headerValue;
 	}
 	
 	return true;
@@ -311,33 +382,40 @@ void ESPWebDAV::setContentLength(size_t len)	{
 
 
 // ------------------------
-size_t ESPWebDAV::readBytesWithTimeout(uint8_t *buf, size_t bufSize) {
+// Read exactly numToRead bytes of the body; less only if the client goes away or
+// sends nothing for HTTP_MAX_POST_WAIT ms
+size_t ESPWebDAV::readFully(uint8_t *buf, size_t numToRead) {
 // ------------------------
-	int timeout_ms = HTTP_MAX_POST_WAIT;
-	size_t numAvailable = 0;
-	while(!(numAvailable = client.available()) && client.connected() && timeout_ms--) 
-		delay(1);
-
-	if(!numAvailable)
-		return 0;
-
-	return client.read(buf, bufSize);
+	size_t got = 0;
+	unsigned long last = millis();
+	while(got < numToRead)	{
+		int avail = client.available();
+		if(avail > 0) {
+			size_t want = numToRead - got;
+			if((size_t) avail < want) want = avail;
+			int n = client.read(buf + got, want);
+			if(n > 0) {
+				got += n;
+				last = millis();
+			}
+		}
+		else {
+			if(!client.connected() || millis() - last > HTTP_MAX_POST_WAIT) break;
+			delay(1);
+		}
+	}
+	return got;
 }
 
 
 // ------------------------
-size_t ESPWebDAV::readBytesWithTimeout(uint8_t *buf, size_t bufSize, size_t numToRead) {
+// Read and throw away a body we do not use
+void ESPWebDAV::discardBody(size_t numToDiscard) {
 // ------------------------
-	int timeout_ms = HTTP_MAX_POST_WAIT;
-	size_t numAvailable = 0;
-	
-	while(((numAvailable = client.available()) < numToRead) && client.connected() && timeout_ms--) 
-		delay(1);
-
-	if(!numAvailable)
-		return 0;
-
-	return client.read(buf, bufSize);
+	uint8_t buf[128];
+	while(numToDiscard > 0) {
+		size_t n = numToDiscard > sizeof(buf) ? sizeof(buf) : numToDiscard;
+		if(readFully(buf, n) != n) break;
+		numToDiscard -= n;
+	}
 }
-
-

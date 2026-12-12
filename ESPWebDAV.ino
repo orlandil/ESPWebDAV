@@ -7,6 +7,8 @@
 #include "network.h"
 #include "gcode.h"
 #include "sdControl.h"
+#include "ESPWebDAV.h"
+#include "pins.h"
 
 // LED is connected to GPIO2 on this board
 #define INIT_LED			{pinMode(2, OUTPUT);}
@@ -20,6 +22,7 @@ void setup() {
 	blink();
 	
 	sdcontrol.setup();
+	dav.configureSD(SD_CS, SPI_FULL_SPEED);
 
 	// ----- WIFI -------
   if(config.load() == 1) { // Connected before

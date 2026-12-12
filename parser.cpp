@@ -52,14 +52,6 @@ void GCodeParser::parse(char *p) {
   // Get the command letter, which must be G, M, or T
   const char letter = *p++;
 
-  // Nullify asterisk and trailing whitespace
-  char *starpos = strchr(p, '*');
-  if (starpos) {
-    --starpos;                          // *
-    while (*starpos == ' ') --starpos;  // spaces...
-    starpos[1] = '\0';
-  }
-
   // Bail if the letter is not G, M, or T
   switch (letter) { case 'G': case 'M': case 'T': break; default: return; }
 
@@ -83,6 +75,16 @@ void GCodeParser::parse(char *p) {
   while (*p == ' ') p++;
 
   // The command parameters (if any) start here, for sure!
+
+  // M50/M51 (SSID, password) take the rest of the line as it is: it may contain '*'
+  if (letter == 'M' && (codenum == 50 || codenum == 51)) { string_arg = p; return; }
+
+  // Nullify asterisk (checksum) and trailing whitespace
+  char *starpos = strchr(p, '*');
+  if (starpos) {
+    *starpos = '\0';
+    while (starpos > p && starpos[-1] == ' ') *--starpos = '\0';
+  }
 
   // Only use string_arg for these M codes
   if (letter == 'M') switch (codenum) { case 50: case 51: case 23: case 28: case 30: case 117: case 118: case 928: string_arg = p; return; default: break; }

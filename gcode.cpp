@@ -50,7 +50,6 @@ bool Gcode::_enqueuecommand(const char* cmd, bool say_ok) {
  */
 void Gcode::get_serial_commands() {
   static char serial_line_buffer[MAX_CMD_SIZE];
-  static bool serial_comment_mode = false;
 
   /**
    * Loop while serial characters are incoming and the queue is not full
@@ -65,7 +64,6 @@ void Gcode::get_serial_commands() {
      */
     if (serial_char == '\n' || serial_char == '\r') {
 
-      serial_comment_mode = false;                      // end of line == end of comment
 
       // Skip empty lines and comments
       if (!serial_count) { continue; }
@@ -84,34 +82,40 @@ void Gcode::get_serial_commands() {
       // Keep fetching, but ignore normal characters beyond the max length
       // The command will be injected when EOL is reached
     }
-    else if (serial_char == '\\') {   // Handle escapes
-      if ((c = MYSERIAL0.read()) >= 0 && !serial_comment_mode) // if we have one more character, copy it over
-        serial_line_buffer[serial_count++] = (char)c;
-      // otherwise do nothing
-    }
-    else { // it's not a newline, carriage return or escape char
-      if (serial_char == ';') serial_comment_mode = true;
-      if (!serial_comment_mode) serial_line_buffer[serial_count++] = serial_char;
+    else { // it's not a newline or carriage return: kept as it is (';' and '\\' too: they may be in a password)
+      serial_line_buffer[serial_count++] = serial_char;
     }
   } // queue has space, serial has data
+}
+
+// The whole rest of the line is the value (spaces included); trailing spaces are dropped
+static char *lineArg() {
+  char *a = parser.string_arg ? parser.string_arg : (char*)"";
+  size_t n = strlen(a);
+  while(n > 0 && a[n - 1] == ' ') a[--n] = '\0';
+  return a;
 }
 
 /**
  * M50: Set the Wifi ssid
  */
 void Gcode::gcode_M50() {
-  for (char *fn = parser.string_arg; *fn; ++fn);
-  config.ssid(parser.string_arg);
+  if(!config.ssid(lineArg())) {
+    SERIAL_ECHOLN("SSID too long (max 32 characters)");
+    return;
+  }
   SERIAL_ECHO("ssid:");
   SERIAL_ECHOLN(config.ssid());
 }
 
 /**
- * M50: Set the Wifi password
+ * M51: Set the Wifi password
  */
 void Gcode::gcode_M51() {
-  for (char *fn = parser.string_arg; *fn; ++fn) if (*fn == ' ') *fn = '\0';
-  config.password(parser.string_arg);
+  if(!config.password(lineArg())) {
+    SERIAL_ECHOLN("Password too long (max 64 characters)");
+    return;
+  }
   SERIAL_ECHO("password:");
   SERIAL_ECHOLN(config.password());
 }

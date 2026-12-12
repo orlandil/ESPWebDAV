@@ -1,108 +1,152 @@
-# WebDAV Server and a 3D Printer
+# ESPWebDAV for the FYSETC SD-WIFI — fixed and improved
 
-This project is a WiFi WebDAV server using ESP8266 SoC. It maintains the filesystem on an SD card.
+🇬🇧 English · 🇮🇹 [Italiano](README.it.md)
 
-Supports the basic WebDav operations - *PROPFIND*, *GET*, *PUT*, *DELETE*, *MKCOL*, *MOVE* etc.
+An alternative firmware for the **FYSETC SD-WIFI** (the version with the card reader and the on-board
+USB-serial chip, ESP8285). It sits in the SD slot of a 3D printer and lets you send G-code over WiFi
+instead of moving the card back and forth.
 
-Once the WebDAV server is running on the ESP8266, a WebDAV client like Windows can access the filesystem on the SD card just like a cloud drive. The drive can also be mounted like a networked drive, and allows copying/pasting/deleting files on SD card remotely.
+It is the [FYSETC ESPWebDAV](https://github.com/FYSETC/ESPWebDAV) firmware (v1.1.1, itself a fork of
+[ardyesp/ESPWebDAV](https://github.com/ardyesp/ESPWebDAV)) with a set of bug fixes and a few additions.
+The way it shares the card with the printer is unchanged: the SD-WIFI only touches the card when the
+printer has left it alone for 20 seconds.
 
-### 3D Printer
+Ready-made firmware: see [Releases](../../releases).
 
-I am using this setup as a networked drive for 3D Printer running Marlin. Following circuit with ESP8266 and a MicroSD adapter is fabricated on a PCB. A full size SD card adapter is glued to one end and provides access to all SPI data lines from printer. ESP8266 code avoids accessing micro SD card, when Marlin (printer's firmware) is reading/writing to it (detected using Chip Select line).
+## What changed compared to FYSETC v1.1.1
 
-GCode can be directly uploaded from the slicer (Cura) to this remote drive, thereby simplifying the workflow. 
+**Bugs that could freeze the module, crash it or damage files**
 
-![Printer Hookup Diagram](PrinterHookup2.jpg)
+1. A client that connects and sends nothing (a port scanner, a phone going to sleep) froze the server
+   until a reset. Now it is dropped after 3 seconds.
+2. A WebDAV `LOCK` request with a body longer than 1 KB wrote past a buffer. HTTP request and header
+   lines are now limited too.
+3. The card was mounted only once, at power-on. After the printer (or the card reader) had written to it,
+   the module kept using an old copy of the FAT and could overwrite those files. The card is now mounted
+   again whenever the printer has used it, or when it has not been used for 5 seconds.
+4. An upload that slowed down for a moment was saved with its data shifted, without any error. Now a
+   block is written only when it has arrived whole. On a fragmented card (no contiguous free space) the
+   file is written the normal way instead of failing. Uploading an empty file now empties it.
+5. The interrupt that watches the printer's chip-select line ran from flash, so it could crash the module
+   while the flash was being written (settings, firmware update). It now runs from IRAM.
+6. SdFat 1.x redefines `F()` on the ESP8266, so every "flash" string actually lived in RAM. The core's
+   `F()` is restored, so page texts and WebDAV replies stay in flash (about 9 KB of RAM saved in this
+   version).
 
-## Dependencies:
+**Things that did not work**
 
-1. [ESP8266 Arduino Core version 2.4](https://github.com/esp8266/Arduino)
-2. [SdFat library](https://github.com/greiman/SdFat)
+7. With no SD card at power-on, the module never tried again until a reset. Now it tries at every request.
+8. With no WiFi at power-on (router still starting after a power cut) the module gave up after 30 seconds.
+   It now tries again every minute, and reconnects after a WiFi loss. `ip.gcode` is rewritten only when
+   the address changes.
+9. SSIDs and passwords with spaces, `;`, `*` or `\` now work, from `SETUP.INI` and from `M50`/`M51`.
+   A `SETUP.INI` saved by Windows Notepad (UTF-8 with BOM) is read correctly. An empty `PASSWORD` means
+   an open network.
+10. `DELETE` now removes folders that contain files.
+11. `COPY` was announced but not implemented: it now copies files and whole folders.
+12. `MOVE` now decodes the destination (spaces, `+`, `%xx`) and honours `Overwrite`. Moving or copying a
+    folder into itself is refused instead of looping.
+13. Names with `&`, `<`, spaces and so on are encoded in WebDAV replies (they broke the file list), and a
+    `+` in a file name no longer turns into a space.
+14. Files get the real date and time (NTP), in the time zone set in `SETUP.INI`. Before, every file was
+    dated 1980 or 2000.
 
-## Use:
+**New**
 
-### Compile and upload
+15. **A web page** for any browser (`http://<module IP>/`): file list (folders first, size, date),
+    download, upload with a button or by dragging files onto the page (progress and speed shown, asks
+    before replacing a file), delete files and folders, free space on the card. English, or Italian when
+    the browser is in Italian.
+16. **Firmware update from that page** (bottom of the main page). Nothing runs in the background, so it
+    costs nothing until you use it. It is refused while the printer is using the card, and the module
+    checks that the file is an ESP8266 firmware of this project before switching to it; otherwise the
+    running firmware stays.
 
-#### Compile
+## First installation (USB cable)
 
-If you don't want to update the firmware. You don't need to do this. Compile and upload the program to an ESP8266 module. 
+1. Download `sd-wifi-webdav-<version>.bin` from [Releases](../../releases).
+2. Set the switch on the module to **USB2UART**.
+3. Hold the **FLSH** button, connect the module to the computer with the USB cable, release FLSH.
+4. Write the firmware at address 0, for example with [esptool](https://github.com/espressif/esptool):
+   ```
+   esptool.py --port COM3 write_flash 0x0 sd-wifi-webdav-<version>.bin
+   ```
+   (`/dev/ttyUSB0` on Linux, `/dev/cu.usbserial-…` on macOS.)
+5. Press **RST** to start it.
+6. **Unplug the module and plug it in again once.** Right after a USB upload the ESP8266 refuses
+   firmware updates over WiFi ("Invalid bootstrapping state") until it is power-cycled.
 
-- Open the project
-  
-  Download this project and open it with [arduino](https://www.arduino.cc/) software.
+Later versions can be installed from the web page.
 
-- Add board manager link
-  
-  Add boards manager link: `https://arduino.esp8266.com/stable/package_esp8266com_index.json` to File->Preferences board manager, Documentation: https://arduino-esp8266.readthedocs.io/en/2.7.1/ 
+## Configuration
 
-- Select board
-  
-  Select Tools->boards->Generic ESP8285 Module.
+The card must be FAT16 or FAT32 (exFAT is not supported: see Limits).
 
-- Click the Arduino compile button
+**SETUP.INI** in the root of the card (example in [`ini/`](ini/SETUP.INI)):
 
-#### Upload
+```
+SSID=My network
+PASSWORD=my password
+TIMEZONE=+1
+DST=EU
+```
 
-1. Pulg in the USB cable to your computer
-2. Diag the switch on the module to `USB2UART`
-3. Press and hold the module FLSH 
-4. Connect the USB cable to the module
-5. Release the module FLSH button
-6. Click the Arduino upload button
+- `TIMEZONE` (optional): offset from UTC in standard time, e.g. `+1`, `-5`, `+5:30`. Default `+1`.
+- `DST` (optional): summer time rule, `EU`, `US` or `NONE`. Default `EU`.
 
-### Config
+WiFi and time zone are saved in the module, so they stay even if the file is removed.
 
-First you can see our video [here](https://www.youtube.com/watch?v=YAFAK-jPcOs). You have two ways to config the module.
+**Serial commands** (switch on USB2UART, 115200 baud): `M50 <ssid>`, `M51 <password>`, `M52` (connect),
+`M53` (status). The module prints its IP address on the serial port, and writes it to `ip.gcode` on the
+card: "printing" that file shows the address on the printer's display.
 
-*note: The card should be formatted for Fat16 or Fat32*
+## Use
 
-#### Option 1: INI file
+- **Browser**: open `http://<module IP>/`.
+- **As a network drive (WebDAV)**: Windows Explorer `\\<module IP>\DavWWWRoot`, or Map network drive.
+  macOS Finder: Go → Connect to Server → `http://<module IP>/`. Linux file managers: `dav://<module IP>/`.
 
-You can edit the example ```SETUP.INI``` file in ```ini``` folder, change the SSID and PASSWORD value. And then copy ```SETUP.INI``` file to your root SD card. Then insert it to the module. 
+**With the printer**
 
-1. Turn the module option button to ```USB2UART``` 
-2. Open a COM software in your computer
-3. Connect the module to your computer with USB cable
-4. Open the software COM port
+- After uploading a file, refresh/initialise the card from the printer's menu before printing, so the
+  printer reads the card again and sees the new file.
+- While the printer is using the card (printing, browsing the SD menu) and for 20 seconds afterwards,
+  the module answers "The printer is using the SD card".
+- Do not open the printer's SD menu while an upload is running: both would drive the card at the same
+  time. The module cannot prevent this, because the printer does not ask.
 
-you can see the module IP and other information.
+## Limits
 
-*note: if you miss the serial output, you can click the ```RST``` button in the module.*
+- File names with accented letters show as `?` and cannot be created (SdFat 1.x).
+- exFAT cards (most cards of 64 GB and more) must be reformatted as FAT32.
+- One client at a time; uploads at about 250 KB/s.
+- No password: anyone on your WiFi can read and change the card.
+- The free space is counted by reading the whole FAT: about 4 seconds on an 8 GB card. It is counted
+  again only after a change.
 
-#### Option 2 : Command
+## Building
 
-Insert your sdcard to the module.
+**PlatformIO** (recommended): `pio run`, upload with `pio run -t upload`. The versions are pinned in
+[`platformio.ini`](platformio.ini): ESP8266 core 2.4.2 (`espressif8266@1.8.0`) and SdFat 1.1.4. Newer
+cores do not build with SdFat 1.x.
 
-1. Turn the module option button to ```USB2UART``` 
-2. Open a COM software in your computer
-3. Connect the module to your computer with USB cable
-4. Open the software COM port
+**Arduino IDE**: the sources are in the root as before. Use ESP8266 core **2.4.2**, SdFat **1.1.4** and
+the board "Generic ESP8285 Module".
 
-And use the following command to connect the network or check the network status
+The firmware contains the marker `FYSETC-SDWIFI-FW1`: the web update refuses files without it. Keep it
+if you build your own version.
 
-    M50: Set the wifi ssid , 'M50 ssid-name'
-    M51: Set the wifi password , 'M51 password'
-    M52: Start to connect the wifi
-    M53: Check the connection status
+## Tests
 
-### Access
+[`tests/`](tests) contains the tests used on the real module (they create and delete their own folders
+on the card):
 
-#### windows
+- `python3 tests/test_webdav.py <ip>`: 16 WebDAV checks (uploads, slow and interrupted uploads, odd names,
+  COPY/MOVE/DELETE, LOCK with a long body, silent client, NTP dates).
+- `python3 tests/test_page.py <ip> <firmware.bin>`: the web page in a real browser (Playwright), ending
+  with a firmware update.
 
-To access the drive from Windows, type ```\\ip\DavWWWRoot``` at the Run prompt, this will show in serial output as our [video](https://www.youtube.com/watch?v=YAFAK-jPcOs) shows.
+## License
 
-Or use Map Network Drive menu in Windows Explorer.
-
-#### MAC
-
-Just need to use  ```http://192.168.0.x``` in access network drive option
-
-## References
-
-Marlin Firmware - [http://marlinfw.org/](http://marlinfw.org/)   
-
-Cura Slicer - [https://ultimaker.com/en/products/ultimaker-cura-software](https://ultimaker.com/en/products/ultimaker-cura-software)   
-
-3D Printer LCD and SD Card Interface - [http://reprap.org/wiki/RepRapDiscount_Full_Graphic_Smart_Controller](http://reprap.org/wiki/RepRapDiscount_Full_Graphic_Smart_Controller)   
-
-LCD Schematics - [http://reprap.org/mediawiki/images/7/79/LCD_connect_SCHDOC.pdf](http://reprap.org/mediawiki/images/7/79/LCD_connect_SCHDOC.pdf)   
+GPL-3.0, like [ardyesp/ESPWebDAV](https://github.com/ardyesp/ESPWebDAV) on which this is based. See
+[LICENSE](LICENSE).
