@@ -68,7 +68,7 @@ with sync_playwright() as p:
     with pg.expect_navigation(timeout=120000):
         pg.set_input_files("#fi", [pa, pb])
     st, d = req("GET", D + "/model & test.gcode")
-    st2, d2 = req("GET", D + "/secondo file.gcode")
+    st2, d2 = req("GET", D + "/second file.gcode")
     result("Upload two files with the button", d == a and d2 == b, "%.1f s" % (time.time() - t0))
     result("Rows in the page", pg.locator("button[data-n]").count() == 2, pg.locator("button[data-n]").count())
 
@@ -91,7 +91,7 @@ with sync_playwright() as p:
     dialogs.clear()
     with pg.expect_navigation(timeout=60000):
         pg.click('button[data-n="second file.gcode"]')
-    st, _ = req("GET", D + "/secondo file.gcode")
+    st, _ = req("GET", D + "/second file.gcode")
     result("Delete a file", st == 404 and any("Delete" in m for m in dialogs), st)
 
     # delete a folder with files from the page above
