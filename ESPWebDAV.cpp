@@ -46,9 +46,34 @@ bool ESPWebDAV::mountSD() {
 	uint32_t ext = sdcontrol.externalCount();
 	if(!_mounted || ext != _mountExt || millis() - _lastUse > SD_REMOUNT_IDLE_MS) {
 		_mounted = sd.begin(_cs, _spi);
+		_mountError = "";
+		if(!_mounted) {
+			// say why: card error at full speed, then try once more slowly
+			// (the printer's traces on the same lines may not like 40 MHz)
+			char buf[96];
+			uint8_t code = sd.cardErrorCode();
+			snprintf(buf, sizeof(buf), "card error 0x%02X (data 0x%02X) at full speed",
+				code, (unsigned)sd.cardErrorData());
+			_mountError = buf;
+			if(code == 0) _mountError += ": card answers, but no FAT16/FAT32 partition";
+			_mounted = sd.begin(_cs, SD_SCK_MHZ(4));
+			if(_mounted) {
+				_spi = SD_SCK_MHZ(4);
+				DBG_PRINTLN("SD card mounted at 4 MHz: staying at that speed");
+			} else {
+				snprintf(buf, sizeof(buf), "; at 4 MHz: card error 0x%02X (data 0x%02X)",
+					sd.cardErrorCode(), (unsigned)sd.cardErrorData());
+				_mountError += buf;
+				_mountError += "\nLines: ";
+				_mountError += sdcontrol.probeLines();
+			}
+		}
+		if(_mounted) _mountError = "";
 		_mountExt = ext;
-		if(!_mounted && !_mountFailLogged)
+		if(!_mounted && !_mountFailLogged) {
 			DBG_PRINTLN("SD card not found (or not FAT16/FAT32)");
+			DBG_PRINTLN(_mountError);
+		}
 		if(_mounted && _mountFailLogged)
 			DBG_PRINTLN("SD card mounted");
 		_mountFailLogged = !_mounted;

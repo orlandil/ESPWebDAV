@@ -61,6 +61,10 @@ Ready-made firmware: see [Releases](../../releases).
     costs nothing until you use it. It is refused while the printer is using the card, and the module
     checks that the file is an ESP8266 firmware of this project before switching to it; otherwise the
     running firmware stays.
+17. **Diagnosis when the card is not found.** Under "No SD card" the module says why: the card's error
+    code (also after a second try at 4 MHz), whether something else is moving the card's lines, whether
+    the module can drive each line high and low, and its own supply voltage. If a slower clock works, the
+    module keeps it.
 
 ## First installation (USB cable)
 
@@ -114,6 +118,17 @@ card: "printing" that file shows the address on the printer's display.
   the module answers "The printer is using the SD card".
 - Do not open the printer's SD menu while an upload is running: both would drive the card at the same
   time. The module cannot prevent this, because the printer does not ask.
+
+**Printers tried**
+
+- **Creality Ender 3 V3 SE (stock firmware): does not work while the module is in the printer.** The
+  printer reads the card through the module, but the module cannot: the card does not answer its first
+  command (error 0x20), also at 4 MHz, with a freshly inserted card, with USB power and with the switch
+  on USB2UART. Every line can be driven, nothing else is moving them and the supply is 3.5 V; outside the
+  printer the same module and card work. The likely cause is that the printer keeps its SD outputs
+  driven even when idle (clock low, MOSI and CS high), so the module's signals do not reach the card
+  cleanly. The original FYSETC firmware shares the bus the same way, so it is not expected to do better.
+  Reports from other printers are welcome.
 
 ## Limits
 

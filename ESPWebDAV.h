@@ -39,6 +39,8 @@ public:
 	// Mount the card if needed (first time, after the other master used it, after a pause).
 	// The caller must own the SPI bus.
 	bool mountSD();
+	// why the last mount failed (card error code, line test), empty if it worked
+	const String& mountError() { return _mountError; }
 	SdFat& fs() { return sd; }
 	bool isClientWaiting();
 	// Serve one client. reason = why the card cannot be used now (empty = it can);
@@ -105,6 +107,7 @@ protected:
 	SPISettings _spi;
 	bool _mounted = false;
 	bool _mountFailLogged = false;
+	String _mountError;
 	uint32_t _mountExt = 0;
 	unsigned long _lastUse = 0;
 	bool _busReady = true;

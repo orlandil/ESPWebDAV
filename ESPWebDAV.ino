@@ -10,6 +10,9 @@
 #include "ESPWebDAV.h"
 #include "pins.h"
 
+// the ADC pin is not used on this board: let it measure our own supply (diagnosis)
+ADC_MODE(ADC_VCC);
+
 // LED is connected to GPIO2 on this board
 #define INIT_LED			{pinMode(2, OUTPUT);}
 #define LED_ON				{digitalWrite(2, LOW);}

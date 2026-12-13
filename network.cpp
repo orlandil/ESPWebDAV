@@ -112,7 +112,7 @@ void Network::handle() {
   else {
     sdcontrol.takeBusControl();
     if(!dav.mountSD())
-      reason = "No SD card (or not FAT16-FAT32)";
+      reason = String("No SD card (or not FAT16-FAT32)\n\nDetails: ") + dav.mountError();
   }
   dav.handleClient(reason, busReady);
   if(busReady)

@@ -62,6 +62,10 @@ Firmware pronto: vedi [Releases](../../releases).
     background, quindi non costa niente finché non lo si usa. Viene rifiutato mentre la stampante usa la
     scheda, e il modulo verifica che il file sia un firmware ESP8266 di questo progetto prima di passarci;
     altrimenti resta il firmware in uso.
+17. **Diagnosi quando la scheda non si trova.** Sotto "No SD card" il modulo dice perché: il codice
+    d'errore della scheda (anche dopo un secondo tentativo a 4 MHz), se qualcun altro sta muovendo le linee
+    della scheda, se il modulo riesce a portare ogni linea alta e bassa, e la propria tensione di
+    alimentazione. Se con il clock più lento funziona, il modulo resta a quella velocità.
 
 ## Prima installazione (cavo USB)
 
@@ -117,6 +121,17 @@ scheda: "stampando" quel file l'indirizzo compare sul display della stampante.
   "La stampante sta usando la SD".
 - Non aprire il menu SD della stampante durante un upload: la scheda verrebbe pilotata da tutti e due
   insieme. Il modulo non può impedirlo, perché la stampante non chiede il permesso.
+
+**Stampanti provate**
+
+- **Creality Ender 3 V3 SE (firmware originale): non funziona con il modulo inserito nella stampante.**
+  La stampante legge la scheda attraverso il modulo, il modulo invece no: la scheda non risponde al primo
+  comando (errore 0x20), anche a 4 MHz, con la scheda appena reinserita, con l'alimentazione USB e con lo
+  switch su USB2UART. Tutte le linee si possono pilotare, nessun altro le muove e l'alimentazione è 3,5 V;
+  fuori dalla stampante lo stesso modulo con la stessa scheda funziona. La causa probabile è che la
+  stampante tenga pilotate le uscite della SD anche da ferma (clock basso, MOSI e CS alti), così i segnali
+  del modulo non arrivano puliti alla scheda. Il firmware originale FYSETC condivide il bus allo stesso
+  modo, quindi non dovrebbe andare meglio. Le prove con altre stampanti sono benvenute.
 
 ## Limiti
 
